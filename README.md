@@ -129,6 +129,19 @@ Claude Code lists the prompt templates as `/mcp__notebooklm__<name>` slash comma
 codex mcp add notebooklm npx @arlinamid/notebooklm-mcp@latest
 ```
 
+On Linux with Wayland, `setup_auth` opens a visible browser window for Google sign-in.
+Codex does not forward the desktop session's `XDG_RUNTIME_DIR` to stdio MCP servers by default.
+Add this line to the existing `[mcp_servers.notebooklm]` section in `~/.codex/config.toml`
+(or add the variable to its existing `env_vars` list).
+
+```toml
+env_vars = ["XDG_RUNTIME_DIR"]
+```
+
+This lets Chromium-based browsers find the default Wayland socket (`wayland-0`).
+If your desktop uses a different Wayland socket, also include `WAYLAND_DISPLAY` in the list.
+Restart the MCP server after saving the config, then run `setup_auth`.
+
 ### Generic MCP client (stdio)
 
 Any client that can spawn an MCP server over stdio can use the same `npx @arlinamid/notebooklm-mcp@latest` (or `node /absolute/path/to/dist/index.js`) invocation. The server speaks MCP 2025 + the SDK's `Server` capability set (`tools`, `resources`, `prompts`, `completions`, `logging`) and uses the client's `elicitation` capability, when offered, to ask the user before destructive actions.
