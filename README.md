@@ -15,7 +15,7 @@
 [![MCP](https://img.shields.io/badge/MCP-Streamable--HTTP-green.svg)](https://modelcontextprotocol.io/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-MCP server for Google NotebookLM — rebranded by Google as **Gemini Notebook** and served from `notebook.google.com` since September 2026 (old `notebooklm.google.com` links keep working). It drives a real Chrome via Patchright (stealth + persistent fingerprint) so an agent can:
+MCP server for Google NotebookLM — rebranded by Google as **Gemini Notebook** and served from `notebook.google.com` since September 2026 (old `notebooklm.google.com` links keep working). It drives Chrome, Chromium, or Brave via Patchright so an agent can:
 
 - chat against a notebook with citations, restricted to the sources a question is about;
 - add sources (websites, YouTube, pasted text, local files), inspect what NotebookLM actually indexed, and remove them;
@@ -50,10 +50,10 @@ Two transports are supported: `stdio` (default) and Streamable-HTTP.
 ## Requirements & Platform Support
 
 - **Node.js** ≥ 18.
-- **Chrome** (stable channel) preferred. The bundled Patchright Chromium is used as a fallback when Chrome refuses to launch — set `BROWSER_CHANNEL=chromium` to force it.
+- **Chrome** (stable channel) is the default, with bundled Patchright Chromium as a fallback for known launch failures. Set `BROWSER_CHANNEL=brave` to use an installed Brave browser or `BROWSER_CHANNEL=chromium` to use bundled Chromium directly.
 - **Linux / macOS / Windows.**
 - **WSL2 + WSLg** (Windows 11+) is fully supported. WSL1 cannot launch a Chromium and is not supported — upgrade to WSL2.
-- **Headless Linux servers**: the one-time `setup_auth` needs a display because the login flow opens a visible window. Run it once under `xvfb-run` (`xvfb-run -a npx @arlinamid/notebooklm-mcp`). After login, the persistent Chrome profile lets every subsequent run go fully headless.
+- **Headless Linux servers**: the one-time `setup_auth` needs a display because the login flow opens a visible window. Run it once under `xvfb-run` (`xvfb-run -a npx @arlinamid/notebooklm-mcp`). After login, the persistent browser profile lets subsequent runs go fully headless.
 
 ---
 
@@ -172,7 +172,7 @@ The plugins start the server with `npx -y @arlinamid/notebooklm-mcp@latest` ([`m
 
 ## Authentication
 
-`setup_auth` opens a visible Chrome, you log in to your Google account once, and the cookies are persisted in the per-user Chrome profile. Subsequent runs reuse that profile and do not need to log in again.
+`setup_auth` opens the configured browser for Google sign-in and saves cookies in the server's persistent profile. Subsequent runs reuse that profile. Use the same browser channel for setup and regular sessions.
 
 Profile location (env-paths):
 
@@ -229,7 +229,7 @@ Default host is `127.0.0.1`. Bind to `0.0.0.0` only when the server is reachable
 
 ## Multi-account
 
-Run distinct Chrome profiles for different Google accounts:
+Run distinct browser profiles for different Google accounts:
 
 ```bash
 npx @arlinamid/notebooklm-mcp@latest --account work
@@ -240,11 +240,11 @@ NOTEBOOKLM_ACCOUNT=work npx @arlinamid/notebooklm-mcp@latest
 
 Each account gets its own subtree under `<dataDir>/accounts/<name>/` — separate cookies, separate `chrome_profile`, separate auth state. Account names must match `[a-z0-9][a-z0-9-_]{0,30}`. The first run for a new account requires its own `setup_auth`.
 
-There is no encrypted credential store — isolation is purely by Chrome profile directory.
+There is no encrypted credential store. Each account uses a separate browser profile directory.
 
 ### Several clients on one account
 
-When several MCP clients each start the server on the same data directory (for example Claude Desktop's chat and its Code tab), only one instance — the *leader*, the first one started — opens Chrome and writes the library. The others forward their tool calls to it over a token-protected endpoint on `127.0.0.1`, and relay its approval prompts (elicitation), sampling requests, file roots and progress back to their own client. So one Google session runs in one browser instead of several (Google may sign out a session that shows up in two browsers at once). If the leader exits, the next call elects a new one. All instances must run a version with this feature; set `NOTEBOOKLM_SINGLE_BROWSER=false` to opt out. Different `--account`s have their own data directory and leader.
+When several MCP clients each start the server on the same data directory (for example Claude Desktop's chat and its Code tab), only one instance — the *leader*, the first one started — opens the browser and writes the library. The others forward their tool calls to it over a token-protected endpoint on `127.0.0.1`, and relay its approval prompts (elicitation), sampling requests, file roots and progress back to their own client. So one Google session runs in one browser instead of several (Google may sign out a session that shows up in two browsers at once). If the leader exits, the next call elects a new one. All instances must run a version with this feature. Set `NOTEBOOKLM_SINGLE_BROWSER=false` to opt out. Different `--account`s have their own data directory and leader.
 
 ---
 
@@ -489,7 +489,7 @@ All configuration is via environment variables and tool parameters. There is no 
 
 | Env var | Default | Purpose |
 |---|---|---|
-| `HEADLESS` | `true` | Run Chrome headless. Override per-call with `show_browser` / `browser_options.show`. |
+| `HEADLESS` | `true` | Run the browser headless. Override per-call with `show_browser` / `browser_options.show`. |
 | `ANSWER_TIMEOUT_MS` | `600000` | Hard ceiling on the wait for a NotebookLM answer. |
 | `BROWSER_TIMEOUT` | `30000` | Per-action browser timeout. |
 | `MAX_SESSIONS` | `10` | Concurrent browser sessions. |
@@ -504,7 +504,8 @@ All configuration is via environment variables and tool parameters. There is no 
 | `NOTEBOOKLM_AI_MARKER` | `true` | Inline AI-generated prefix on answers. |
 | `NOTEBOOKLM_AI_MARKER_PREFIX` | _(default text)_ | Override prefix string. |
 | `NOTEBOOKLM_FOLLOW_UP_REMINDER` | `false` | Re-enable the v1 follow-up reminder appended to answers. |
-| `BROWSER_CHANNEL` / `NOTEBOOKLM_BROWSER_CHANNEL` | `chrome` | `chromium` to force the bundled Patchright Chromium. |
+| `BROWSER_CHANNEL` / `NOTEBOOKLM_BROWSER_CHANNEL` | `chrome` | Use `brave` for installed Brave or `chromium` for bundled Patchright Chromium. |
+| `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH` | _(auto)_ | Path to the Brave executable for a custom installation. Used with the `brave` channel. |
 | `NOTEBOOKLM_PROMPT_DIRS` | _(unset)_ | Extra prompt-template directories (`;` on Windows, `:` elsewhere). See [Prompt templates](#prompt-templates). |
 | `NOTEBOOKLM_FILE_ROOTS` | _(unset)_ | Extra directories local file paths may use, in addition to the client's roots (path-list separator as above). |
 | `NOTEBOOKLM_REQUIRE_FILE_ROOTS` | `false` | `true` = refuse local file access when neither the client nor `NOTEBOOKLM_FILE_ROOTS` gives a root. |
@@ -513,7 +514,7 @@ All configuration is via environment variables and tool parameters. There is no 
 | `NOTEBOOKLM_USE_RPC` | `true` | `false` = use the NotebookLM web UI (typing, dialogs, menus) instead of its data API for operations that have both (asking, usage, chat settings, notebook import, adding sources, Studio generation). A kill switch should Google change the protocol. |
 | `NOTEBOOKLM_SINGLE_BROWSER` | `true` | `false` = every instance runs its own browser instead of forwarding to the leader instance (see [Several clients on one account](#several-clients-on-one-account)). |
 | `NOTEBOOKLM_LOG_FILE` | `<data dir>/logs/server.log` | Every log line is also appended here (with the process id; rotated at 5 MB), since MCP clients rarely keep a server's stderr. A path to move it, `false` to turn it off. |
-| `NOTEBOOKLM_NO_SANDBOX` | _(auto)_ | `true` / `false` forces Chrome's `--no-sandbox`. Auto: on under WSL and for root on Linux, off elsewhere. |
+| `NOTEBOOKLM_NO_SANDBOX` | _(auto)_ | `true` / `false` controls the `--no-sandbox` launch flag. Auto: on under WSL and for root on Linux, off elsewhere. |
 
 ---
 

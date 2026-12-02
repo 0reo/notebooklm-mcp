@@ -315,17 +315,17 @@ export class SessionManager {
   }
 
   /**
-   * Close all sessions (used during shutdown)
+   * Close all sessions and their shared browser context.
    */
-  async closeAllSessions(): Promise<void> {
-    if (this.cleanupInterval) {
+  async closeAllSessions({ shutdown = false } = {}): Promise<void> {
+    if (shutdown && this.cleanupInterval) {
       clearInterval(this.cleanupInterval);
       this.cleanupInterval = undefined;
     }
 
     if (this.sessions.size === 0) {
       log.warning("🛑 Closing shared context (no active sessions)...");
-      await this.sharedContextManager.closeContext();
+      await this.sharedContextManager.closeContext({ throwOnError: !shutdown });
       log.success("✅ All sessions closed");
       return;
     }
@@ -343,7 +343,7 @@ export class SessionManager {
     }
 
     // Close the shared context
-    await this.sharedContextManager.closeContext();
+    await this.sharedContextManager.closeContext({ throwOnError: !shutdown });
 
     log.success("✅ All sessions closed");
   }

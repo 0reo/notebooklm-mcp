@@ -19,7 +19,7 @@
     "format:check": "prettier --check src",
     "import:prompts": "node scripts/import-prompt-packs.mjs",
     "check": "npm run format:check && npm run lint && npm run skill:validate && npm run build && npm run test:smoke",
-    "test:smoke": "node scripts/smoke-test.mjs",
+    "test:smoke": "node scripts/browser-channel-test.mjs && node scripts/smoke-test.mjs",
     "skill:validate": "node scripts/skill.mjs validate",
     "skill:zip": "node scripts/skill.mjs zip",
     "skill:install": "node scripts/skill.mjs install"

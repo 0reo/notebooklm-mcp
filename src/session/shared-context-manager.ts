@@ -13,16 +13,10 @@
  */
 
 import type { BrowserContext } from "patchright";
-import { chromium } from "patchright";
 import { CONFIG } from "../config.js";
 import { log } from "../utils/logger.js";
 import type { AuthManager } from "../auth/auth-manager.js";
-import {
-  getPreferredChannel,
-  isChannelFailure,
-  withChannel,
-  sandboxArgs,
-} from "../browser/chromium-fallback.js";
+import { resolveBrowserLauncher, sandboxArgs } from "../browser/chromium-fallback.js";
 import fs from "fs";
 import path from "path";
 
@@ -47,7 +41,7 @@ export class SharedContextManager {
     this.authManager = authManager;
 
     log.info("🌐 SharedContextManager initialized (PERSISTENT MODE)");
-    log.info(`  Chrome Profile: ${CONFIG.chromeProfileDir}`);
+    log.info(`  Browser profile: ${CONFIG.chromeProfileDir}`);
     log.success("  Fingerprint: PERSISTENT across restarts! 🎯");
 
     // Cleanup old isolated profiles at startup (best-effort)
@@ -69,21 +63,10 @@ export class SharedContextManager {
    * @param overrideHeadless Optional override for headless mode (true = show browser)
    */
   async getOrCreateContext(overrideHeadless?: boolean): Promise<BrowserContext> {
-    // Concurrent first calls must share one launch: two launchPersistentContext
-    // calls on the same profile make the second one fail.
-    const previous = this.contextReady;
-    let done!: () => void;
-    this.contextReady = new Promise<void>((resolve) => (done = resolve));
-    try {
-      await previous;
-      return await this.getOrCreateContextUnlocked(overrideHeadless);
-    } finally {
-      done();
-    }
+    return this.authManager.withBrowserProfile(() =>
+      this.getOrCreateContextUnlocked(overrideHeadless)
+    );
   }
-
-  /** Serialises getOrCreateContext calls. */
-  private contextReady: Promise<void> = Promise.resolve();
 
   private async getOrCreateContextUnlocked(overrideHeadless?: boolean): Promise<BrowserContext> {
     // Check if headless mode needs to be changed (e.g., show_browser=true)
@@ -196,37 +179,16 @@ export class SharedContextManager {
       ],
     };
 
-    // 🔥 CRITICAL: launchPersistentContext creates/loads Chrome profile
-    // Strategy handling for concurrent instances + channel fallback
-    // (issue #13 macOS Tahoe Chrome crash, issue #19 Windows exit code 21).
-    // We start with the user-preferred channel (default `chrome`) and, on a
-    // recognised channel-failure, retry with bundled `chromium`.
     const baseProfile = CONFIG.chromeProfileDir;
     const strategy = CONFIG.profileStrategy;
-    const preferred = getPreferredChannel();
+    const launchBrowser = resolveBrowserLauncher();
     const tryLaunch = async (userDataDir: string) => {
-      log.info("  🚀 Launching persistent Chrome context...");
+      log.info("  🚀 Launching persistent browser context...");
       log.dim(`  📍 Profile location: ${userDataDir}`);
       if (statePath) {
         log.info(`  📄 Loading auth state: ${statePath}`);
       }
-      try {
-        return await chromium.launchPersistentContext(
-          userDataDir,
-          withChannel(baseLaunchOptions, preferred)
-        );
-      } catch (err) {
-        if (preferred === "chrome" && isChannelFailure(err)) {
-          log.warning(
-            "⚠️  System Chrome failed to launch — falling back to bundled Chromium (set BROWSER_CHANNEL=chromium to skip this retry)."
-          );
-          return await chromium.launchPersistentContext(
-            userDataDir,
-            withChannel(baseLaunchOptions, "chromium")
-          );
-        }
-        throw err;
-      }
+      return launchBrowser(userDataDir, baseLaunchOptions);
     };
 
     try {
@@ -248,7 +210,7 @@ export class SharedContextManager {
         // hard fail
         if (isSingleton && strategy === "single") {
           log.error(
-            "❌ Chrome profile already in use and strategy=single. Close other instance or set NOTEBOOK_PROFILE_STRATEGY=auto/isolated."
+            "❌ Browser profile already in use and strategy=single. Close the other instance or set NOTEBOOK_PROFILE_STRATEGY=auto/isolated."
           );
         }
         throw e;
@@ -256,7 +218,7 @@ export class SharedContextManager {
 
       // auto strategy with lock → fall back to isolated instance dir
       log.warning(
-        "⚠️  Base Chrome profile in use by another process. Falling back to isolated per-instance profile..."
+        "⚠️  Base browser profile in use by another process. Falling back to isolated per-instance profile..."
       );
       const isolatedDir = await this.prepareIsolatedProfileDir(baseProfile);
       this.globalContext = await tryLaunch(isolatedDir);
@@ -293,7 +255,7 @@ export class SharedContextManager {
 
     log.success("✅ Persistent context ready!");
     log.dim(`  Context ID: ${this.getContextId()}`);
-    log.dim(`  Chrome Profile: ${CONFIG.chromeProfileDir}`);
+    log.dim(`  Browser profile: ${CONFIG.chromeProfileDir}`);
     log.success("  🎯 Fingerprint: PERSISTENT (same across restarts!)");
   }
 
@@ -303,10 +265,10 @@ export class SharedContextManager {
    * Note: This closes the context for ALL sessions!
    * Chrome will save everything to user_data_dir automatically.
    */
-  async closeContext(): Promise<void> {
+  async closeContext({ throwOnError = false } = {}): Promise<void> {
     if (this.globalContext) {
       log.warning("🛑 Closing persistent context...");
-      log.info("  💾 Chrome is saving profile to disk...");
+      log.info("  💾 Browser is saving profile to disk...");
       try {
         await this.globalContext.close();
         this.globalContext = null;
@@ -316,6 +278,7 @@ export class SharedContextManager {
         log.success(`  💾 Profile saved: ${this.currentProfileDir || CONFIG.chromeProfileDir}`);
       } catch (error) {
         log.error(`❌ Error closing context: ${error}`);
+        if (throwOnError) throw error;
       }
     }
 
@@ -343,7 +306,7 @@ export class SharedContextManager {
     try {
       fs.mkdirSync(dir, { recursive: true });
       if (CONFIG.cloneProfileOnIsolated && fs.existsSync(baseProfile)) {
-        log.info("  🧬 Cloning base Chrome profile into isolated instance (may take time)...");
+        log.info("  🧬 Cloning base browser profile into isolated instance (may take time)...");
         // Best-effort clone without locks
         await fs.promises.cp(baseProfile, dir, {
           recursive: true,
@@ -356,7 +319,7 @@ export class SharedContextManager {
         });
         log.success("  ✅ Clone complete");
       } else {
-        log.info("  🧪 Using fresh isolated Chrome profile (no clone)");
+        log.info("  🧪 Using fresh isolated browser profile (no clone)");
       }
     } catch (err) {
       log.warning(`  ⚠️  Could not prepare isolated profile: ${err}`);

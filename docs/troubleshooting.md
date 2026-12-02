@@ -24,6 +24,10 @@ NOTEBOOKLM_BROWSER_CHANNEL=chromium npx @arlinamid/notebooklm-mcp@latest
 
 The fallback is also auto-applied when launch errors match the known patterns, but setting the env var explicitly makes the choice deterministic.
 
+## Brave executable not found
+
+Confirm Brave is installed on the machine that runs the server. If the server cannot find it, set `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH` to the full path to the Brave executable in the MCP server's `env` configuration, then restart the server. See [Browser configuration](./configuration.md#browser).
+
 ## `ask_question` times out
 
 Symptom: The tool fails after roughly 10 min with a timeout error.
@@ -48,7 +52,7 @@ Symptom: NotebookLM keeps redirecting to the login screen, or `get_health` repor
 
 Workflow:
 
-1. Close every Chrome / Chromium instance the user has open. An open Chrome can hold the persistent profile lock.
+1. Close any browser instance using the server's persistent profile to release its lock.
 2. `re_auth` to wipe stored auth and prompt for a fresh login.
 3. If `re_auth` fails repeatedly, run `cleanup_data` with the library preserved:
    ```json
@@ -73,7 +77,7 @@ WSL2 with WSLg (Windows 11 / Windows 10 22H2+) supports a real Chromium and work
 
 Symptom: `setup_auth` fails on a server with no display because the login window cannot open.
 
-Fix: Run the one-time setup under `xvfb-run`. After login the persistent Chrome profile lets every subsequent run go fully headless.
+Fix: Run the one-time setup under `xvfb-run`. After login the persistent browser profile lets subsequent runs go fully headless.
 
 ```bash
 xvfb-run -a npx @arlinamid/notebooklm-mcp@latest
@@ -94,19 +98,19 @@ Fix: The scheme is `notebooklm://`, not `mcp://`. Supported URIs:
 
 The error message in v2 lists the correct set.
 
-## Orphan Chrome processes
+## Orphan browser processes
 
-Symptom: Chrome processes survive after the MCP server exits.
+Symptom: Browser processes survive after the MCP server exits.
 
 v2 ships a 5-second shutdown watchdog and an aggressive teardown path, so this is rare. If it does happen:
 
-1. Kill the lingering Chromes manually.
+1. Close the lingering browser instances using the server's profile.
 2. Run `cleanup_data` with `preserve_library: true` to remove stale profile locks.
 3. Restart the server.
 
 ## Profile lock / `ProcessSingleton` errors
 
-Cause: Another Chrome owns the base profile.
+Cause: Another browser process owns the base profile.
 
 Several server instances on the same data directory (e.g. Claude Desktop's chat and Code tab) no longer compete for it: the first one is the leader and owns the browser, the others forward to it (see [Several clients on one account](#several-clients-on-one-account)). If you still see this error, another program — or an older server version — holds the profile.
 
@@ -195,7 +199,7 @@ Symptom: answers or generated audio / slides / infographics come out in English 
 
 Symptom: `Google asks to sign in again (the NotebookLM page redirected to accounts.google.com)`, or `get_health` says `authenticated: true` but notebook calls fail.
 
-The saved cookies look valid, but Google wants the sign-in confirmed. Run `setup_auth` and sign in in the window it opens. A frequent trigger is the same Google session used from two browsers at once (e.g. an isolated profile fallback, or copying the Chrome profile) — keep one server version on all clients so they share one browser.
+The saved cookies look valid, but Google wants the sign-in confirmed. Run `setup_auth` and sign in in the window it opens. A frequent trigger is the same Google session used from two browsers at once (e.g. an isolated profile fallback or copying the browser profile). Keep one server version on all clients so they share one browser.
 
 ## "NotebookLM did not answer"
 
@@ -217,7 +221,7 @@ NOTEBOOKLM_USE_RPC=false npx @arlinamid/notebooklm-mcp@latest
 
 ## Several clients on one account
 
-Every MCP client (Claude Desktop's chat, its Code tab, Cursor, …) starts its own server process. On the same data directory the first one becomes the leader (`<dataDir>/leader.json`) and owns Chrome and the library; the others forward tool calls to it, and approvals / file roots / progress reach the right client. If the leader exits, the next call elects a new one.
+Every MCP client (Claude Desktop's chat, its Code tab, Cursor, …) starts its own server process. On the same data directory the first one becomes the leader (`<dataDir>/leader.json`) and owns the browser and the library. The others forward tool calls to it, and approvals, file roots and progress reach the right client. If the leader exits, the next call elects a new one.
 
 - All instances must run a version with this feature (3.2+); an older one opens its own browser.
 - `NOTEBOOKLM_SINGLE_BROWSER=false` turns it off (each instance on its own).

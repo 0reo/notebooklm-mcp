@@ -79,7 +79,7 @@ export const systemTools: Tool[] = [
     name: "re_auth",
     description:
       "Switch to a different Google account or recover from broken auth. " +
-      "Closes all active sessions, deletes saved cookies and Chrome profile, " +
+      "Closes all active sessions, deletes saved cookies and the browser profile, " +
       "and opens a fresh login browser.\n\n" +
       "Common triggers:\n" +
       "  • NotebookLM's usage limit is reached (see `get_usage`) and the " +
@@ -117,7 +117,7 @@ export const systemTools: Tool[] = [
     description:
       "Two-phase deep cleanup of all server data on disk (auth state, " +
       "browser profiles, caches, MCP logs, temp backups). Cross-platform " +
-      "(Linux/macOS/Windows). Always close all Chrome/Chromium instances " +
+      "(Linux/macOS/Windows). Close browser instances using the server's profile " +
       "first — open browsers can lock files.\n\n" +
       "Phase 1 (preview): call with `confirm: false`. Returns a categorised " +
       "list of paths and total size. **No deletion happens.**\n" +

@@ -18,12 +18,7 @@ import { existsSync } from "fs";
 import path from "path";
 import { CONFIG, NOTEBOOKLM_AUTH_URL, isNotebookLMUrl } from "../config.js";
 import { log } from "../utils/logger.js";
-import {
-  getPreferredChannel,
-  isChannelFailure,
-  withChannel,
-  sandboxArgs,
-} from "../browser/chromium-fallback.js";
+import { resolveBrowserLauncher, sandboxArgs } from "../browser/chromium-fallback.js";
 import {
   humanType,
   randomDelay,
@@ -50,10 +45,24 @@ const CRITICAL_COOKIE_NAMES = [
 export class AuthManager {
   private stateFilePath: string;
   private sessionFilePath: string;
+  private profileReady: Promise<void> = Promise.resolve();
 
   constructor() {
     this.stateFilePath = path.join(CONFIG.browserStateDir, "state.json");
     this.sessionFilePath = path.join(CONFIG.browserStateDir, "session.json");
+  }
+
+  /** Serialise interactive setup and runtime context creation for this profile. */
+  async withBrowserProfile<T>(operation: () => Promise<T>): Promise<T> {
+    const previous = this.profileReady;
+    let done!: () => void;
+    this.profileReady = new Promise<void>((resolve) => (done = resolve));
+    try {
+      await previous;
+      return await operation();
+    } finally {
+      done();
+    }
   }
 
   // ============================================================================
@@ -908,137 +917,123 @@ export class AuthManager {
    */
   async performSetup(
     sendProgress?: ProgressCallback,
+    overrideHeadless?: boolean,
+    closeRuntime?: () => Promise<void>
+  ): Promise<boolean> {
+    const launchBrowser = resolveBrowserLauncher();
+    return this.withBrowserProfile(async () => {
+      await closeRuntime?.();
+      return this.setupWithFreshProfile(launchBrowser, sendProgress, overrideHeadless);
+    });
+  }
+
+  private async setupWithFreshProfile(
+    launchBrowser: ReturnType<typeof resolveBrowserLauncher>,
+    sendProgress?: ProgressCallback,
     overrideHeadless?: boolean
   ): Promise<boolean> {
-    const { chromium } = await import("patchright");
-
     // Determine headless mode: override or default to true (visible for setup)
     // overrideHeadless contains show_browser value (true = show, false = hide)
     const shouldShowBrowser = overrideHeadless !== undefined ? overrideHeadless : true;
 
+    log.info("🔄 Preparing for new account authentication...");
+    log.info("🚀 Launching persistent browser for interactive setup...");
+    log.info(`  📍 Profile: ${CONFIG.chromeProfileDir}`);
+    await sendProgress?.("Launching persistent browser...", 2, 10);
+
+    const launchOptions = {
+      headless: !shouldShowBrowser,
+      viewport: CONFIG.viewport,
+      locale: "en-US",
+      timezoneId: "Europe/Berlin",
+      args: [
+        "--disable-blink-features=AutomationControlled",
+        "--disable-dev-shm-usage",
+        "--no-first-run",
+        "--no-default-browser-check",
+        ...sandboxArgs(),
+      ],
+    };
+    const context = await this.launchFreshProfile((profile) =>
+      launchBrowser(profile, launchOptions)
+    );
+
+    let loginSuccess: boolean;
     try {
-      // CRITICAL: Clear ALL old auth data FIRST (for account switching)
-      log.info("🔄 Preparing for new account authentication...");
-      await sendProgress?.("Clearing old authentication data...", 1, 10);
-      await this.clearAllAuthData();
-
-      log.info("🚀 Launching persistent browser for interactive setup...");
-      log.info(`  📍 Profile: ${CONFIG.chromeProfileDir}`);
-      await sendProgress?.("Launching persistent browser...", 2, 10);
-
-      // ✅ CRITICAL FIX: Use launchPersistentContext (same as runtime!)
-      // This ensures session cookies persist correctly. Channel selection +
-      // fallback shared with the runtime context manager (issues #13, #19).
-      const baseLaunchOptions = {
-        headless: !shouldShowBrowser,
-        viewport: CONFIG.viewport,
-        locale: "en-US",
-        timezoneId: "Europe/Berlin",
-        args: [
-          "--disable-blink-features=AutomationControlled",
-          "--disable-dev-shm-usage",
-          "--no-first-run",
-          "--no-default-browser-check",
-          ...sandboxArgs(),
-        ],
-      };
-      const preferred = getPreferredChannel();
-      let context: BrowserContext;
-      try {
-        context = await chromium.launchPersistentContext(
-          CONFIG.chromeProfileDir,
-          withChannel(baseLaunchOptions, preferred)
-        );
-      } catch (err) {
-        if (preferred === "chrome" && isChannelFailure(err)) {
-          log.warning("⚠️  System Chrome failed to launch — falling back to bundled Chromium.");
-          context = await chromium.launchPersistentContext(
-            CONFIG.chromeProfileDir,
-            withChannel(baseLaunchOptions, "chromium")
-          );
-        } else {
-          throw err;
-        }
-      }
-
+      await this.clearSavedBrowserState();
       // Get or create a page
       const pages = context.pages();
       const page = pages.length > 0 ? pages[0] : await context.newPage();
 
       // Perform login with progress updates
-      const loginSuccess = await this.performLogin(page, sendProgress);
+      loginSuccess = await this.performLogin(page, sendProgress);
 
       if (loginSuccess) {
         // ✅ Save browser state to state.json (for validation & backup)
-        // Chrome ALSO saves everything to the persistent profile automatically!
+        // The browser also saves cookies to the persistent profile.
         await sendProgress?.("Saving authentication state...", 9, 10);
         await this.saveBrowserState(context, page);
         log.success("✅ Setup complete - authentication saved to:");
         log.success(`  📄 State file: ${this.stateFilePath}`);
-        log.success(`  📁 Chrome profile: ${CONFIG.chromeProfileDir}`);
+        log.success(`  📁 Browser profile: ${CONFIG.chromeProfileDir}`);
         log.info("💡 Session cookies will now persist across restarts!");
       }
-
-      // Close persistent context
-      await context.close();
-
-      return loginSuccess;
     } catch (error) {
-      log.error(`❌ Setup failed: ${error}`);
-      return false;
+      await context
+        .close()
+        .catch((closeError) => log.warning(`Could not close setup browser: ${closeError}`));
+      throw error;
+    }
+    await context.close();
+    return loginSuccess;
+  }
+
+  /** Keep the old profile available until the browser opens a fresh profile. */
+  private async launchFreshProfile(launch: (profile: string) => Promise<BrowserContext>) {
+    const profile = CONFIG.chromeProfileDir;
+    if (!existsSync(profile)) return launch(profile);
+
+    await fs.mkdir(CONFIG.browserStateDir, { recursive: true });
+    const backupDir = await fs.mkdtemp(path.join(CONFIG.browserStateDir, ".profile-backup-"));
+    const backupProfile = path.join(backupDir, path.basename(profile));
+    let keepBackup = false;
+    try {
+      await fs.rename(profile, backupProfile);
+      try {
+        return await launch(profile);
+      } catch (launchError) {
+        try {
+          await fs.rm(profile, { recursive: true, force: true });
+          await fs.rename(backupProfile, profile);
+        } catch (restoreError) {
+          keepBackup = true;
+          throw new Error(
+            `${launchError}. Could not restore the previous browser profile from ${backupProfile}: ${restoreError}`,
+            { cause: restoreError }
+          );
+        }
+        throw launchError;
+      }
+    } finally {
+      if (!keepBackup) {
+        await fs.rm(backupDir, { recursive: true, force: true }).catch((error) => {
+          log.warning(`Could not remove the setup profile backup at ${backupDir}: ${error}`);
+        });
+      }
     }
   }
 
-  // ============================================================================
-  // Cleanup
-  // ============================================================================
-
-  /**
-   * Clear ALL authentication data for account switching
-   *
-   * CRITICAL: This deletes EVERYTHING to ensure only ONE account is active:
-   * - All state.json files (cookies, localStorage)
-   * - sessionStorage files
-   * - Chrome profile directory (browser fingerprint, cache, etc.)
-   *
-   * Use this BEFORE authenticating a new account!
-   */
-  async clearAllAuthData(): Promise<void> {
-    log.warning("🗑️  Clearing ALL authentication data for account switch...");
-
-    let deletedCount = 0;
-
-    // 1. Delete all state files in browser_state_dir
+  private async clearSavedBrowserState(): Promise<void> {
     try {
       const files = await fs.readdir(CONFIG.browserStateDir);
       for (const file of files) {
         if (file.endsWith(".json")) {
           await fs.unlink(path.join(CONFIG.browserStateDir, file));
           log.info(`  ✅ Deleted: ${file}`);
-          deletedCount++;
         }
       }
     } catch (error) {
       log.warning(`  ⚠️  Could not delete state files: ${error}`);
-    }
-
-    // 2. Delete Chrome profile (THE KEY for account switching!)
-    // This removes ALL browser data: cookies, cache, fingerprint, etc.
-    try {
-      const chromeProfileDir = CONFIG.chromeProfileDir;
-      if (existsSync(chromeProfileDir)) {
-        await fs.rm(chromeProfileDir, { recursive: true, force: true });
-        log.success(`  ✅ Deleted Chrome profile: ${chromeProfileDir}`);
-        deletedCount++;
-      }
-    } catch (error) {
-      log.warning(`  ⚠️  Could not delete Chrome profile: ${error}`);
-    }
-
-    if (deletedCount === 0) {
-      log.info("  ℹ️  No old auth data found (already clean)");
-    } else {
-      log.success(`✅ All auth data cleared (${deletedCount} items) - ready for new account!`);
     }
   }
 

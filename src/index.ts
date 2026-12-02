@@ -974,7 +974,7 @@ class NotebookLMMCPServer {
             if (
               !(await this.approveLocalAction(
                 "Sign out of NotebookLM: close all sessions, delete the saved Google login " +
-                  "(cookies and Chrome profile) and open a new login window?",
+                  "(cookies and browser profile) and open a new login window?",
                 "Yes, sign out and log in again"
               ))
             ) {
