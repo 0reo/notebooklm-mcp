@@ -485,7 +485,7 @@ Toggles:
 
 ## Configuration reference
 
-All configuration is via environment variables and tool parameters. There is no config file other than `<configDir>/settings.json` for profile/disabled-tools state. The full table lives in [`docs/configuration.md`](./docs/configuration.md). Highlights:
+Configuration is available through environment variables and tool parameters. `<configDir>/settings.json` also supports the tool profile, disabled tools, and `BROWSER_CHANNEL`. The full table lives in [`docs/configuration.md`](./docs/configuration.md). Highlights:
 
 | Env var | Default | Purpose |
 |---|---|---|

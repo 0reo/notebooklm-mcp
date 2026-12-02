@@ -2,6 +2,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "patchright";
+import { CONFIG } from "../config.js";
 import { log } from "../utils/logger.js";
 
 type BrowserChannel = "chrome" | "chromium" | "brave";
@@ -23,10 +24,15 @@ const CHANNEL_FAILURE_PATTERNS: readonly RegExp[] = [
 ];
 
 function getPreferredChannel(): BrowserChannel {
-  const raw = (process.env.NOTEBOOKLM_BROWSER_CHANNEL || process.env.BROWSER_CHANNEL || "")
-    .trim()
-    .toLowerCase();
-  if (raw === "chromium" || raw === "brave") return raw;
+  const env = process.env.NOTEBOOKLM_BROWSER_CHANNEL || process.env.BROWSER_CHANNEL;
+  const channel = env || CONFIG.browserChannel;
+  const raw = typeof channel === "string" ? channel.trim().toLowerCase() : undefined;
+  if (raw === "chrome" || raw === "chromium" || raw === "brave") return raw;
+  if (!env && channel !== undefined) {
+    throw new Error(
+      'Invalid BROWSER_CHANNEL in settings.json. Use "chrome", "chromium", or "brave".'
+    );
+  }
   return "chrome";
 }
 

@@ -417,10 +417,11 @@ class NotebookLMMCPServer {
 
   constructor() {
     // Initialize managers
+    this.settingsManager = new SettingsManager();
+    CONFIG.browserChannel = this.settingsManager.getEffectiveSettings().BROWSER_CHANNEL;
     this.authManager = new AuthManager();
     this.sessionManager = new SessionManager(this.authManager);
     this.library = new NotebookLibrary();
-    this.settingsManager = new SettingsManager();
 
     // Initialize handlers
     this.toolHandlers = new ToolHandlers(this.sessionManager, this.authManager, this.library);

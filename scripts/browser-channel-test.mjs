@@ -10,7 +10,7 @@ import { SharedContextManager } from "../dist/session/shared-context-manager.js"
 import { ToolHandlers } from "../dist/tools/handlers.js";
 import { log } from "../dist/utils/logger.js";
 
-async function check(name, { channel, preferred, executable }, run) {
+async function check(name, { channel, preferred, executable, fileChannel }, run) {
   const root = mkdtempSync(join(tmpdir(), "nlm-browser-channel-"));
   const originalConfig = { ...CONFIG };
   const env = {
@@ -38,6 +38,7 @@ async function check(name, { channel, preferred, executable }, run) {
       else process.env[key] = value;
     }
     Object.assign(CONFIG, {
+      browserChannel: fileChannel,
       headless: true,
       chromeProfileDir: join(root, "chrome_profile"),
       browserStateDir: join(root, "browser_state"),
@@ -266,10 +267,26 @@ await check(
   }
 );
 
+await check(
+  "an invalid JSON browser channel reports an error before launch",
+  { fileChannel: "brave-browser" },
+  async ({ auth, stub }) => {
+    const launches = stub(chromium, "launchPersistentContext", async () =>
+      assert.fail("Unexpected browser launch")
+    );
+    const errors = stub(log, "error", () => {});
+    const handlers = new ToolHandlers({}, auth, {});
+    const error = 'Invalid BROWSER_CHANNEL in settings.json. Use "chrome", "chromium", or "brave".';
+    assert.deepEqual(await handlers.handleSetupAuth({}), { success: false, error });
+    assert.equal(launches.length, 0);
+    assert.ok(errors.some(([message]) => message.includes(`[TOOL] setup_auth failed: ${error}`)));
+  }
+);
+
 for (const channel of [undefined, "chromium"]) {
   await check(
     `${channel ?? "default Chrome"} keeps its existing launch behavior`,
-    { channel, executable: "ignored outside Brave" },
+    { channel, executable: "ignored outside Brave", fileChannel: channel ? "brave" : undefined },
     async ({ auth, stub }) => {
       const context = { on() {}, async close() {} };
       const launch = stub(chromium, "launchPersistentContext", async (_dir, options) => {

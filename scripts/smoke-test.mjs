@@ -8,7 +8,8 @@
  *   npm run build && npm run test:smoke
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,13 +36,32 @@ const env = {
   HEADLESS: "true",
   NOTEBOOKLM_PROFILE: "full",
 };
+delete env.BROWSER_CHANNEL;
+delete env.NOTEBOOKLM_BROWSER_CHANNEL;
+const configDir =
+  {
+    win32: join(env.APPDATA, "notebooklm-mcp", "Config"),
+    darwin: join(home, "Library", "Preferences", "notebooklm-mcp"),
+  }[process.platform] ?? join(env.XDG_CONFIG_HOME, "notebooklm-mcp");
+mkdirSync(configDir, { recursive: true });
+writeFileSync(join(configDir, "settings.json"), JSON.stringify({ BROWSER_CHANNEL: "brave" }));
+const missingBrave = join(home, "missing-brave");
+env.NOTEBOOKLM_BRAVE_EXECUTABLE_PATH = missingBrave;
+const preventBrowserLaunch = join(home, "prevent-browser-launch.cjs");
+const patchright = createRequire(import.meta.url).resolve("patchright");
+writeFileSync(
+  preventBrowserLaunch,
+  `require(${JSON.stringify(patchright)}).chromium.launchPersistentContext = async () => {
+    throw new Error("A smoke test attempted to launch a browser");
+  };`
+);
 
 const client = new Client({ name: "smoke-test", version: "1.0.0" });
 try {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: ["dist/index.js"],
+      args: ["--require", preventBrowserLaunch, "dist/index.js"],
       env,
       stderr: "ignore",
     })
@@ -118,6 +138,17 @@ try {
   );
   const bad = await client.callTool({ name: "get_notebook", arguments: { id: "does-not-exist" } });
   check(bad.isError === true, "failing tool call sets isError");
+
+  // A missing executable lets us verify channel selection without a browser.
+  const setup = await client.callTool({ name: "setup_auth", arguments: {} });
+  const setupResult = JSON.parse(setup.content[0].text);
+  check(
+    setup.isError === true &&
+      setupResult.error ===
+        `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH is not an executable file: ${missingBrave}`,
+    "setup_auth uses BROWSER_CHANNEL from settings.json",
+    setupResult.error
+  );
 
   // Preview only (confirm: false) in the isolated home — nothing is deleted.
   const cleanup = await client.callTool({ name: "cleanup_data", arguments: { confirm: false } });

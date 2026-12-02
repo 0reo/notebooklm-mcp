@@ -1,12 +1,13 @@
 # Configuration Reference
 
-The server has no config file. Everything is set via environment variables, CLI flags, or per-call tool parameters. The only persisted state is `<configDir>/settings.json` (managed by `npx @arlinamid/notebooklm-mcp config …`), which holds the active profile and disabled-tools list.
+Configure the server through environment variables, CLI flags, or per-call tool parameters. The server also reads the tool profile, disabled tools, and browser channel from `<configDir>/settings.json`.
 
 Resolution order (highest wins):
 
 1. Per-call tool parameters (`browser_options`, `show_browser`, `source_format`, …)
 2. Environment variables
-3. Built-in defaults
+3. `settings.json` for supported settings
+4. Built-in defaults
 
 ## Storage paths
 
@@ -25,7 +26,7 @@ Subdirectories under `dataDir`:
 - `chrome_profile_instances/` — isolated profiles created when the base profile is locked.
 - `accounts/<name>/` — per-account subtrees when `--account` is used.
 - `library.json` — local notebook library.
-- `settings.json` (under `configDir`) — profile + disabled tools.
+- `settings.json` (under `configDir`) — tool profile, disabled tools, and browser channel.
 
 ## Browser
 
@@ -38,9 +39,17 @@ Subdirectories under `dataDir`:
 | `NOTEBOOKLM_BROWSER_CHANNEL` | enum | _(falls back to `BROWSER_CHANNEL`)_ | Same choices. Takes precedence when set. |
 | `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH` | path | _(auto)_ | Path to the Brave executable. Used only when the channel is `brave`. |
 
-Add `"BROWSER_CHANNEL": "brave"` to your MCP server's `env` configuration and restart the server. On Linux the server looks for `brave-browser`, `brave-browser-stable`, or `brave` on `PATH`. On macOS it checks the system and user Applications directories. On Windows it checks Program Files and the per-user AppData installation directory. Set `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH` for a custom location.
+Set `"BROWSER_CHANNEL": "brave"` in `<configDir>/settings.json` or set `BROWSER_CHANNEL=brave` in the MCP server's environment. `NOTEBOOKLM_BROWSER_CHANNEL` has the highest priority, followed by the `BROWSER_CHANNEL` environment variable and then the JSON setting. Restart the server after editing the file. A file with only the browser setting looks like this:
 
-When multiple MCP servers share an account, the leader's environment selects the browser for all of them. Set the channel on each of those servers and restart them together when switching browsers. If you run standalone servers against the same account directory, stop the other servers before resetting that browser profile with `setup_auth` or `re_auth`.
+```json
+{
+  "BROWSER_CHANNEL": "brave"
+}
+```
+
+On Linux the server looks for `brave-browser`, `brave-browser-stable`, or `brave` on `PATH`. On macOS it checks the system and user Applications directories. On Windows it checks Program Files and the per-user AppData installation directory. Set `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH` for a custom location.
+
+When multiple MCP servers share an account, the leader's configuration selects the browser for all of them. Restart them together when switching browsers. If you run standalone servers against the same account directory, stop the other servers before resetting that browser profile with `setup_auth` or `re_auth`.
 
 Brave uses the server-managed `chrome_profile/` directory for the selected account. If you're switching an existing account from another browser and need to sign in again, run `re_auth`. To keep separate browser profiles, use different `--account` names. If Brave cannot launch, the server reports the error. Known Chrome launch failures still trigger the bundled Chromium fallback.
 

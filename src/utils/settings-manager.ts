@@ -17,6 +17,7 @@ export type ProfileName = "minimal" | "standard" | "full";
 export interface Settings {
   profile: ProfileName;
   disabledTools: string[];
+  BROWSER_CHANNEL?: unknown;
   customSettings?: Record<string, unknown>;
 }
 
@@ -117,6 +118,7 @@ export class SettingsManager {
     return {
       profile: effectiveProfile,
       disabledTools: effectiveDisabled,
+      BROWSER_CHANNEL: this.settings.BROWSER_CHANNEL,
       customSettings: this.settings.customSettings,
     };
   }
