@@ -270,16 +270,24 @@ await check(
 await check(
   "an invalid JSON browser channel reports an error before launch",
   { fileChannel: "brave-browser" },
-  async ({ auth, stub }) => {
+  async ({ auth, statePath, stub }) => {
     const launches = stub(chromium, "launchPersistentContext", async () =>
       assert.fail("Unexpected browser launch")
     );
     const errors = stub(log, "error", () => {});
-    const handlers = new ToolHandlers({}, auth, {});
+    const sessions = { async closeAllSessions() {} };
+    const closes = stub(sessions, "closeAllSessions", async () => {});
+    const handlers = new ToolHandlers(sessions, auth, {});
     const error = 'Invalid BROWSER_CHANNEL in settings.json. Use "chrome", "chromium", or "brave".';
+    writeFileSync(statePath, "saved state");
     assert.deepEqual(await handlers.handleSetupAuth({}), { success: false, error });
+    assert.deepEqual(await handlers.handleReAuth({}), { success: false, error });
+    assert.equal(readFileSync(statePath, "utf8"), "saved state");
+    assert.equal(closes.length, 0);
     assert.equal(launches.length, 0);
-    assert.ok(errors.some(([message]) => message.includes(`[TOOL] setup_auth failed: ${error}`)));
+    assert.equal(errors.length, 2);
+    assert.ok(errors[0][0].includes(`[TOOL] setup_auth failed: ${error}`));
+    assert.ok(errors[1][0].includes(`[TOOL] re_auth failed: ${error}`));
   }
 );
 
