@@ -556,7 +556,7 @@ export class ToolHandlers {
         // Add troubleshooting tip if not authenticated
         ...(!authenticated && {
           troubleshooting_tip:
-            "For fresh start with clean browser session: Close all Chrome instances → " +
+            "For a clean browser session, close any browser instance using the server's profile → " +
             "cleanup_data(confirm=true, preserve_library=true) → setup_auth",
         }),
       };
@@ -623,7 +623,9 @@ export class ToolHandlers {
       await sendProgress?.("Opening browser window...", 2, 10);
 
       // Perform setup with progress updates (uses CONFIG internally)
-      const success = await this.authManager.performSetup(sendProgress);
+      const success = await this.authManager.performSetup(sendProgress, undefined, () =>
+        this.sessionManager.closeAllSessions()
+      );
 
       const durationSeconds = (Date.now() - startTime) / 1000;
 
@@ -667,7 +669,7 @@ export class ToolHandlers {
    *
    * Performs a complete re-authentication:
    * 1. Closes all active browser sessions
-   * 2. Deletes all saved authentication data (cookies, Chrome profile)
+   * 2. Deletes all saved authentication data (cookies, browser profile)
    * 3. Opens browser for fresh Google login
    *
    * Use for switching Google accounts or recovering from rate limits.
@@ -702,22 +704,14 @@ export class ToolHandlers {
     Object.assign(CONFIG, effectiveConfig);
 
     try {
-      // 1. Close all active sessions
-      await sendProgress?.("Closing all active sessions...", 1, 12);
-      log.info("  🛑 Closing all sessions...");
-      await this.sessionManager.closeAllSessions();
-      log.success("  ✅ All sessions closed");
-
-      // 2. Clear all auth data
-      await sendProgress?.("Clearing authentication data...", 2, 12);
-      log.info("  🗑️  Clearing all auth data...");
-      await this.authManager.clearAllAuthData();
-      log.success("  ✅ Auth data cleared");
-
-      // 3. Perform fresh setup
-      await sendProgress?.("Starting fresh authentication...", 3, 12);
-      log.info("  🌐 Starting fresh authentication setup...");
-      const success = await this.authManager.performSetup(sendProgress);
+      const success = await this.authManager.performSetup(sendProgress, undefined, async () => {
+        await sendProgress?.("Closing all active sessions...", 1, 12);
+        log.info("  🛑 Closing all sessions...");
+        await this.sessionManager.closeAllSessions();
+        log.success("  ✅ All sessions closed");
+        await sendProgress?.("Starting fresh authentication...", 2, 12);
+        log.info("  🌐 Starting fresh authentication setup...");
+      });
 
       const durationSeconds = (Date.now() - startTime) / 1000;
 
@@ -2299,7 +2293,7 @@ export class ToolHandlers {
    */
   async cleanup(): Promise<void> {
     log.info(`🧹 Cleaning up tool handlers...`);
-    await this.sessionManager.closeAllSessions();
+    await this.sessionManager.closeAllSessions({ shutdown: true });
     log.success(`✅ Tool handlers cleanup complete`);
   }
 }

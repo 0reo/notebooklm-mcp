@@ -1,22 +1,12 @@
-/**
- * Browser-channel selection with safe fallback (issues #13 + #19).
- *
- * Patchright launches `channel: "chrome"` by default, which talks to the
- * system Chrome install. Two failure modes hit users:
- *   - macOS 26 (Tahoe) ships a Chrome binary that crashes on launch in
- *     headless mode (issue #13).
- *   - Windows 11 reports `Chrome exited immediately with exit code 21`
- *     when the persistent profile is locked or the channel binary is
- *     missing (issue #19).
- *
- * Patchright bundles its own Chromium build, which avoids both. We let users
- * pick explicitly via `BROWSER_CHANNEL` / `NOTEBOOKLM_BROWSER_CHANNEL` and
- * fall back to bundled Chromium if Chrome refuses to launch.
- */
-
+import { accessSync, constants, statSync } from "node:fs";
 import os from "node:os";
+import path from "node:path";
+import { chromium } from "patchright";
+import { CONFIG } from "../config.js";
+import { log } from "../utils/logger.js";
 
-export type BrowserChannel = "chrome" | "chromium";
+type BrowserChannel = "chrome" | "chromium" | "brave";
+type PersistentLaunchOptions = NonNullable<Parameters<typeof chromium.launchPersistentContext>[1]>;
 
 /**
  * Errors from a failed `chromium.launchPersistentContext` that hint at a
@@ -33,32 +23,98 @@ const CHANNEL_FAILURE_PATTERNS: readonly RegExp[] = [
   /code -?6/i,
 ];
 
-export function getPreferredChannel(): BrowserChannel {
-  const raw = (process.env.NOTEBOOKLM_BROWSER_CHANNEL || process.env.BROWSER_CHANNEL || "")
-    .trim()
-    .toLowerCase();
-  if (raw === "chromium") return "chromium";
+function getPreferredChannel(): BrowserChannel {
+  const env = process.env.NOTEBOOKLM_BROWSER_CHANNEL || process.env.BROWSER_CHANNEL;
+  const channel = env || CONFIG.browserChannel;
+  const raw = typeof channel === "string" ? channel.trim().toLowerCase() : undefined;
+  if (raw === "chrome" || raw === "chromium" || raw === "brave") return raw;
+  if (!env && channel !== undefined) {
+    throw new Error(
+      'Invalid BROWSER_CHANNEL in settings.json. Use "chrome", "chromium", or "brave".'
+    );
+  }
   return "chrome";
 }
 
-export function isChannelFailure(error: unknown): boolean {
+function isChannelFailure(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error);
   return CHANNEL_FAILURE_PATTERNS.some((re) => re.test(msg));
 }
 
-/**
- * Wrap an existing launch options object with the chosen channel. `chromium`
- * means "no channel" — the bundled binary is selected by omitting the field.
- */
-export function withChannel<T extends Record<string, unknown>>(
-  options: T,
-  channel: BrowserChannel
-): T {
-  if (channel === "chromium") {
-    const { channel: _drop, ...rest } = options as { channel?: unknown } & T;
-    return rest as T;
+function isExecutableFile(file: string): boolean {
+  try {
+    accessSync(file, constants.X_OK);
+    return statSync(file).isFile();
+  } catch {
+    return false;
   }
-  return { ...options, channel } as T;
+}
+
+function braveCandidates(): string[] {
+  switch (process.platform) {
+    case "win32":
+      return [
+        process.env.ProgramW6432,
+        process.env.ProgramFiles,
+        process.env["ProgramFiles(x86)"],
+        process.env.LOCALAPPDATA,
+      ]
+        .filter((dir): dir is string => Boolean(dir))
+        .map((dir) => path.join(dir, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"));
+    case "darwin": {
+      const app = "Brave Browser.app/Contents/MacOS/Brave Browser";
+      return [path.join("/Applications", app), path.join(os.homedir(), "Applications", app)];
+    }
+    case "linux":
+      return (process.env.PATH ?? "")
+        .split(path.delimiter)
+        .filter(Boolean)
+        .flatMap((dir) =>
+          ["brave-browser", "brave-browser-stable", "brave"].map((name) => path.resolve(dir, name))
+        );
+    default:
+      return [];
+  }
+}
+
+function findBraveExecutable(): string {
+  const override = process.env.NOTEBOOKLM_BRAVE_EXECUTABLE_PATH?.trim();
+  if (override) {
+    const executable = path.resolve(override);
+    if (isExecutableFile(executable)) return executable;
+    throw new Error(`NOTEBOOKLM_BRAVE_EXECUTABLE_PATH is not an executable file: ${executable}`);
+  }
+
+  const executable = braveCandidates().find(isExecutableFile);
+  if (executable) return executable;
+  throw new Error(
+    "Brave executable not found. Install Brave or set NOTEBOOKLM_BRAVE_EXECUTABLE_PATH to its executable."
+  );
+}
+
+/** Resolve the executable before setup clears any saved authentication data. */
+export function resolveBrowserLauncher() {
+  const channel = getPreferredChannel();
+  // Patchright supports Chrome as a named channel and Brave as a custom executable.
+  const browserOptions =
+    channel === "brave"
+      ? { executablePath: findBraveExecutable() }
+      : channel === "chrome"
+        ? { channel }
+        : {};
+
+  return async (
+    userDataDir: string,
+    options: Omit<PersistentLaunchOptions, "channel" | "executablePath">
+  ) => {
+    try {
+      return await chromium.launchPersistentContext(userDataDir, { ...options, ...browserOptions });
+    } catch (error) {
+      if (channel !== "chrome" || !isChannelFailure(error)) throw error;
+      log.warning("⚠️  System Chrome failed to launch — falling back to bundled Chromium.");
+      return chromium.launchPersistentContext(userDataDir, options);
+    }
+  };
 }
 
 /**

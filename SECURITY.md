@@ -23,7 +23,7 @@ GitHub security advisories.
 
 ## Scope
 
-The server drives a real Chrome profile that is signed in to the user's Google
+The server drives a persistent browser profile that is signed in to the user's Google
 account. Reports are especially welcome for anything that could:
 
 - expose or exfiltrate the browser profile, cookies or auth state;

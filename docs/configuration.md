@@ -1,12 +1,13 @@
 # Configuration Reference
 
-The server has no config file. Everything is set via environment variables, CLI flags, or per-call tool parameters. The only persisted state is `<configDir>/settings.json` (managed by `npx @arlinamid/notebooklm-mcp config …`), which holds the active profile and disabled-tools list.
+Configure the server through environment variables, CLI flags, or per-call tool parameters. The server also reads the tool profile, disabled tools, and browser channel from `<configDir>/settings.json`.
 
 Resolution order (highest wins):
 
 1. Per-call tool parameters (`browser_options`, `show_browser`, `source_format`, …)
 2. Environment variables
-3. Built-in defaults
+3. `settings.json` for supported settings
+4. Built-in defaults
 
 ## Storage paths
 
@@ -20,22 +21,37 @@ The server uses `env-paths` with no suffix. Default locations:
 
 Subdirectories under `dataDir`:
 
-- `chrome_profile/` — persistent Chrome profile (cookies, fingerprint).
+- `chrome_profile/` — persistent browser profile (cookies, fingerprint).
 - `browser_state/` — auxiliary auth state.
 - `chrome_profile_instances/` — isolated profiles created when the base profile is locked.
 - `accounts/<name>/` — per-account subtrees when `--account` is used.
 - `library.json` — local notebook library.
-- `settings.json` (under `configDir`) — profile + disabled tools.
+- `settings.json` (under `configDir`) — tool profile, disabled tools, and browser channel.
 
 ## Browser
 
 | Variable | Type | Default | Purpose |
 |---|---|---|---|
-| `HEADLESS` | bool | `true` | Run Chrome headless. Per-call override via `show_browser` or `browser_options.show`. |
+| `HEADLESS` | bool | `true` | Run the browser headless. Per-call override via `show_browser` or `browser_options.show`. |
 | `BROWSER_TIMEOUT` | int (ms) | `30000` | Per-action browser timeout. |
 | `ANSWER_TIMEOUT_MS` | int (ms) | `600000` | Hard ceiling on the wait for a NotebookLM answer. Per-call override via `browser_options.timeout_ms`. |
-| `BROWSER_CHANNEL` | enum | `chrome` | `chrome` or `chromium`. `chromium` forces the bundled Patchright build. |
-| `NOTEBOOKLM_BROWSER_CHANNEL` | enum | _(falls back to `BROWSER_CHANNEL`)_ | Same as above. Either name works. |
+| `BROWSER_CHANNEL` | enum | `chrome` | `chrome` uses system Chrome, `chromium` uses the bundled Patchright build, and `brave` uses installed Brave. |
+| `NOTEBOOKLM_BROWSER_CHANNEL` | enum | _(falls back to `BROWSER_CHANNEL`)_ | Same choices. Takes precedence when set. |
+| `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH` | path | _(auto)_ | Path to the Brave executable. Used only when the channel is `brave`. |
+
+Set `"BROWSER_CHANNEL": "brave"` in `<configDir>/settings.json` or set `BROWSER_CHANNEL=brave` in the MCP server's environment. `NOTEBOOKLM_BROWSER_CHANNEL` has the highest priority, followed by the `BROWSER_CHANNEL` environment variable and then the JSON setting. Restart the server after editing the file. A file with only the browser setting looks like this:
+
+```json
+{
+  "BROWSER_CHANNEL": "brave"
+}
+```
+
+On Linux the server looks for `brave-browser`, `brave-browser-stable`, or `brave` on `PATH`. On macOS it checks the system and user Applications directories. On Windows it checks Program Files and the per-user AppData installation directory. Set `NOTEBOOKLM_BRAVE_EXECUTABLE_PATH` for a custom location.
+
+When multiple MCP servers share an account, the leader's configuration selects the browser for all of them. Restart them together when switching browsers. If you run standalone servers against the same account directory, stop the other servers before resetting that browser profile with `setup_auth` or `re_auth`.
+
+Brave uses the server-managed `chrome_profile/` directory for the selected account. If you're switching an existing account from another browser and need to sign in again, run `re_auth`. To keep separate browser profiles, use different `--account` names. If Brave cannot launch, the server reports the error. Known Chrome launch failures still trigger the bundled Chromium fallback.
 
 ## Stealth
 
@@ -74,7 +90,7 @@ The default flow is interactive — `setup_auth` opens a browser and the user si
 |---|---|---|---|
 | `NOTEBOOKLM_USE_RPC` | bool | `true` | `false` = use the web UI instead of NotebookLM's data API wherever both exist (ask, usage, chat settings, notebook import, add source, Studio generation). Source research, `get_source` and the extra `list_sources` fields have no UI path and need it. |
 | `NOTEBOOKLM_RESEARCH_BLOCKED_DOMAINS` | list | — | Comma-separated domains `import_research_sources` never imports (sub-domains included), e.g. `scribd.com,pinterest.com`. |
-| `NOTEBOOKLM_SINGLE_BROWSER` | bool | `true` | Instances on one data directory share one browser: the first (leader) owns Chrome and the library, the others forward tool calls to it on a token-protected `127.0.0.1` endpoint. `false` = standalone instances. |
+| `NOTEBOOKLM_SINGLE_BROWSER` | bool | `true` | Instances on one data directory share one browser: the first (leader) owns the browser and the library, the others forward tool calls to it on a token-protected `127.0.0.1` endpoint. `false` = standalone instances. |
 | `NOTEBOOKLM_LOG_FILE` | string | `<data dir>/logs/server.log` | Persistent log: every line with timestamp, process id and level; rotated to `server.log.1` at 5 MB. Leader and followers share it — the leader's lines show the browser work. `false` = stderr only. |
 | `NOTEBOOK_PROFILE_STRATEGY` | enum | `auto` | `auto` (isolate when base is locked), `single` (always base), `isolated` (always per-instance). |
 | `NOTEBOOK_CLONE_PROFILE` | bool | `false` | Clone the base profile into the isolated dir on first use. |
@@ -114,7 +130,7 @@ Slug rules: `[a-z0-9][a-z0-9-_]{0,30}`, case-insensitive (lowercased internally)
 | `NOTEBOOKLM_FILE_ROOTS` | path list | _(unset)_ | Directories that local file paths (`add_source` files, `download_audio` destination) may use, in addition to the client's MCP roots. |
 | `NOTEBOOKLM_REQUIRE_FILE_ROOTS` | bool | `false` | Refuse local file access when neither the client nor `NOTEBOOKLM_FILE_ROOTS` provides a root. |
 | `NOTEBOOKLM_CLIENT_LOG_LEVEL` | enum | `warning` | Minimum MCP log level (`debug` … `emergency`) forwarded as `notifications/message` until the client calls `logging/setLevel`. |
-| `NOTEBOOKLM_NO_SANDBOX` | bool | _(auto)_ | Force Chrome's `--no-sandbox` on (`true`) or off (`false`). Auto: on under WSL2 and when running as root on Linux (the sandbox cannot start there), off elsewhere. |
+| `NOTEBOOKLM_NO_SANDBOX` | bool | _(auto)_ | Force the `--no-sandbox` launch flag on (`true`) or off (`false`). Auto: on under WSL2 and when running as root on Linux (the sandbox cannot start there), off elsewhere. |
 | `NOTEBOOKLM_SUBSCRIPTION_POLL_MS` | number | `60000` | Poll interval for subscribed `notebooklm://notebook/{uuid}/sources\|studio` resources (minimum `15000`). |
 
 ## Provenance & answer wrapping

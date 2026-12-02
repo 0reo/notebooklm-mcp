@@ -28,7 +28,7 @@ Wire it into your MCP client of choice (see the [README](../README.md#connect-to
 
 ### 2. Authenticate
 
-Call `setup_auth`. A Chrome window opens. Log in to the Google account that owns the NotebookLM notebooks you want to query. Close the browser when done.
+Call `setup_auth`. The configured browser opens. Log in to the Google account that owns the NotebookLM notebooks you want to query. Close the browser when done.
 
 ```json
 { "name": "setup_auth", "arguments": {} }
@@ -347,7 +347,7 @@ npx @arlinamid/notebooklm-mcp@latest --account work
 npx @arlinamid/notebooklm-mcp@latest --account personal
 ```
 
-Each account gets its own Chrome profile under `<dataDir>/accounts/<name>/`. The first run for a new account requires its own `setup_auth`. Switching is just a matter of starting the server with a different `--account` flag (or `NOTEBOOKLM_ACCOUNT` env).
+Each account gets its own browser profile under `<dataDir>/accounts/<name>/`. The first run for a new account requires its own `setup_auth`. To switch accounts, start the server with a different `--account` flag or `NOTEBOOKLM_ACCOUNT` value.
 
 Use cases:
 

@@ -417,10 +417,11 @@ class NotebookLMMCPServer {
 
   constructor() {
     // Initialize managers
+    this.settingsManager = new SettingsManager();
+    CONFIG.browserChannel = this.settingsManager.getEffectiveSettings().BROWSER_CHANNEL;
     this.authManager = new AuthManager();
     this.sessionManager = new SessionManager(this.authManager);
     this.library = new NotebookLibrary();
-    this.settingsManager = new SettingsManager();
 
     // Initialize handlers
     this.toolHandlers = new ToolHandlers(this.sessionManager, this.authManager, this.library);
@@ -974,7 +975,7 @@ class NotebookLMMCPServer {
             if (
               !(await this.approveLocalAction(
                 "Sign out of NotebookLM: close all sessions, delete the saved Google login " +
-                  "(cookies and Chrome profile) and open a new login window?",
+                  "(cookies and browser profile) and open a new login window?",
                 "Yes, sign out and log in again"
               ))
             ) {

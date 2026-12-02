@@ -1,12 +1,8 @@
 /**
  * Configuration for NotebookLM MCP Server
  *
- * Config Priority (highest to lowest):
- * 1. Hardcoded Defaults (works out of the box!)
- * 2. Environment Variables (optional, for advanced users)
- * 3. Tool Parameters (passed by Claude at runtime)
- *
- * No config.json file needed - all settings via ENV or tool parameters!
+ * Tool parameters override environment variables and defaults. The server
+ * also loads supported settings from settings.json at startup.
  */
 
 import envPaths from "env-paths";
@@ -74,6 +70,7 @@ export interface Config {
   notebookUrl: string;
 
   // Browser Settings
+  browserChannel?: unknown;
   headless: boolean;
   browserTimeout: number;
   /**
@@ -295,9 +292,7 @@ function applyEnvOverrides(config: Config): Config {
 }
 
 /**
- * Build final configuration
- * Priority: Defaults → Environment Variables → Tool Parameters (at runtime)
- * No config.json files - everything via ENV or tool parameters!
+ * Apply environment overrides to the built-in defaults.
  */
 function buildConfig(): Config {
   return applyEnvOverrides(DEFAULTS);

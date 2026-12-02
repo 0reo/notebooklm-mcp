@@ -1083,7 +1083,7 @@ When `authenticated=false` the response also carries a `troubleshooting_tip` poi
 
 ## setup_auth
 
-Opens a visible Chrome for first-time Google login.
+Closes any active server sessions and opens the configured browser for first-time Google login.
 
 | Name | Type | Required | Notes |
 |---|---|---|---|
@@ -1096,7 +1096,7 @@ Returns immediately after the window is opened. The user has up to 10 minutes to
 
 ## re_auth
 
-Closes all sessions, deletes saved cookies + Chrome profile, opens a fresh login window.
+Closes all sessions, clears saved cookies and the server's browser profile, and opens a fresh login window.
 
 | Name | Type | Required | Notes |
 |---|---|---|---|
@@ -1117,7 +1117,7 @@ Categorised preview + delete of every NotebookLM MCP file the server can find on
 Workflow:
 
 1. `cleanup_data({ confirm: false, preserve_library: true })` — see what will be deleted.
-2. Close all Chrome instances.
+2. Close any browser instances using the server's profile.
 3. `cleanup_data({ confirm: true, preserve_library: true })` — execute.
 
 ---
